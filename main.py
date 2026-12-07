@@ -1,8 +1,16 @@
 import sys
 import datetime
+import json
+import os
+import time
 from storage import append_csv_row
 
 
+SESSIONS_FILE: str = "data/sessions.csv"
+ACTIVE_SESSION_FILE: str = "data/.active_session.json"
+SESSION_HEADERS: list[str] = (
+    ["start_at", "end_at", "duration", "distractions"]
+)
 SLEEP_FILE: str = "data/sleep_sessions.csv"
 EVENING_FILE: str = "data/evening.csv"
 SLEEP_HEADERS: list[str] = (
@@ -11,6 +19,86 @@ SLEEP_HEADERS: list[str] = (
 EVENING_HEADERS: list[str] = (
     ["date", "focus_hours", "evening_state"]
 )
+
+
+def load_active_session() -> str | None:
+    if not os.path.exists(ACTIVE_SESSION_FILE):
+        return None
+    with open(ACTIVE_SESSION_FILE, "r", encoding="utf-8") as file:
+        try:
+            loaded: object = json.load(file)
+            if isinstance(loaded, dict):
+                start_at: object = loaded.get("start_at")  # type: ignore
+                if start_at == '':
+                    return None
+                if isinstance(start_at, str):
+                    return start_at
+        except (json.JSONDecodeError, OSError):
+            return None
+    return None
+
+
+def save_active_session(start_at: str) -> None:
+    folder: str = os.path.dirname(ACTIVE_SESSION_FILE)
+    if folder:
+        os.makedirs(folder, exist_ok=True)
+    payload: dict[str, str] = {"start_at": start_at}
+    with open(
+        ACTIVE_SESSION_FILE, "w", encoding="utf-8"
+    ) as file:
+        json.dump(payload, file, indent=2)
+
+
+def clear_active_session() -> None:
+    if os.path.exists(ACTIVE_SESSION_FILE):
+        os.remove(ACTIVE_SESSION_FILE)
+
+
+def start() -> None:
+    start_dt: datetime.datetime = (
+        datetime.datetime.now().replace(microsecond=0)
+    )
+    save_active_session(start_dt.isoformat())
+    while True:
+        try:
+            time.sleep(1)
+            now_dt: datetime.datetime = (
+                datetime.datetime.now().replace(microsecond=0)
+            )
+            elapsed: datetime.timedelta = now_dt - start_dt
+            print(f'\rFocus: {elapsed}', end="", flush=True)
+        except KeyboardInterrupt:
+            print()
+            return None
+
+
+def stop() -> None:
+    start: str | None = load_active_session()
+    if start is None or start == '':
+        print('No session is active.')
+        return
+    start_at: datetime.datetime = (
+        datetime.datetime.fromisoformat(start)
+    )
+    end_at: datetime.datetime = (
+        datetime.datetime.now().replace(microsecond=0)
+    )
+    duration: datetime.timedelta = end_at - start_at
+    distractions: int | str | None = ask_optional_int(
+        'Number of distractions (1-10, Enter to skip): ', 0, 10
+    )
+    distractions_val: str = (
+        "" if distractions is None else str(distractions)
+    )
+    row: list[str] = [
+        start_at.isoformat(),
+        end_at.isoformat(),
+        str(duration),
+        distractions_val,
+    ]
+    append_csv_row(SESSIONS_FILE, SESSION_HEADERS, row)
+    print(f'{start_at} - saved')
+    clear_active_session()
 
 
 def ask_date() -> str | None:
@@ -132,10 +220,14 @@ def log_evening() -> None:
 
 if __name__ == "__main__":
     if len(sys.argv) < 2:
-        print('Usage: python main.py <sleep|evening>')
+        print('Usage: python main.py <start|stop|sleep|evening>')
     elif sys.argv[1] == "sleep":
         log_sleep()
     elif sys.argv[1] == "evening":
         log_evening()
+    elif sys.argv[1] == "start":
+        start()
+    elif sys.argv[1] == "stop":
+        stop()
     else:
         print(f"Unknown command: {sys.argv[1]}")
