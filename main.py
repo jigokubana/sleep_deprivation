@@ -21,7 +21,7 @@ EVENING_HEADERS: list[str] = (
 )
 
 
-def load_active_session() -> str | None:
+def load_active_session() -> dict[str, object] | None:
     if not os.path.exists(ACTIVE_SESSION_FILE):
         return None
     with open(ACTIVE_SESSION_FILE, "r", encoding="utf-8") as file:
@@ -29,20 +29,45 @@ def load_active_session() -> str | None:
             loaded: object = json.load(file)
             if isinstance(loaded, dict):
                 start_at: object = loaded.get("start_at")  # type: ignore
+                elapsed: object = loaded.get("elapsed")  # type: ignore
+                is_paused: object = loaded.get("is_paused")  # type: ignore
+                active_since: object = loaded.get(   # type: ignore
+                    "active_since"
+                )
                 if start_at == '':
                     return None
-                if isinstance(start_at, str):
-                    return start_at
+                if (
+                    isinstance(start_at, str)
+                    and isinstance(is_paused, bool)
+                    and isinstance(elapsed, int)
+                    and (isinstance(active_since, str) or active_since is None)
+                ):
+                    return {
+                        "start_at": start_at,
+                        "is_paused": is_paused,
+                        "elapsed": elapsed,
+                        "active_since": active_since
+                    }
         except (json.JSONDecodeError, OSError):
             return None
     return None
 
 
-def save_active_session(start_at: str) -> None:
+def save_active_session(
+    start_at: str,
+    elapsed: int,
+    is_paused: bool,
+    active_since: str | None = None,
+) -> None:
     folder: str = os.path.dirname(ACTIVE_SESSION_FILE)
     if folder:
         os.makedirs(folder, exist_ok=True)
-    payload: dict[str, str] = {"start_at": start_at}
+    payload: dict[str, str | int | bool | None] = {
+        "start_at": start_at,
+        "elapsed": elapsed,
+        "is_paused": is_paused,
+        "active_since": active_since
+    }
     with open(
         ACTIVE_SESSION_FILE, "w", encoding="utf-8"
     ) as file:
@@ -55,27 +80,99 @@ def clear_active_session() -> None:
 
 
 def start() -> None:
-    start_dt: datetime.datetime = (
-        datetime.datetime.now().replace(microsecond=0)
-    )
-    save_active_session(start_dt.isoformat())
+    active_session: dict[str, object] | None = load_active_session()
+    if active_session is None:
+        now_str: str = (
+            datetime.datetime.now().replace(microsecond=0).isoformat()
+        )
+        save_active_session(
+            now_str,
+            elapsed=0,
+            is_paused=False,
+            active_since=now_str,
+        )
+
     while True:
         try:
-            time.sleep(1)
-            now_dt: datetime.datetime = (
-                datetime.datetime.now().replace(microsecond=0)
+            session: dict[str, object] | None = load_active_session()
+            if session is None:
+                print()
+                return
+            base_elapsed: object = session["elapsed"]
+            is_paused: object = session["is_paused"]
+            active_since: object = session["active_since"]
+            if (
+                not isinstance(base_elapsed, int)
+                or not isinstance(is_paused, bool)
+            ):
+                return
+            total_sec: int = base_elapsed
+            if not is_paused and isinstance(active_since, str):
+                now_dt: datetime.datetime = (
+                    datetime.datetime.now().replace(microsecond=0)
+                )
+                active_dt: datetime.datetime = (
+                    datetime.datetime.fromisoformat(active_since)
+                )
+                total_sec += max(
+                    0, int((now_dt - active_dt).total_seconds())
+                )
+            formatted: datetime.timedelta = datetime.timedelta(
+                seconds=total_sec
             )
-            elapsed: datetime.timedelta = now_dt - start_dt
-            print(f'\rFocus: {elapsed}', end="", flush=True)
+            status: str = " [PAUSED]" if is_paused else ""
+            pad: str = "          " if not is_paused else ""
+            print(f"\rFocus: {formatted}{status}{pad}", end="", flush=True)
+            time.sleep(1)
         except KeyboardInterrupt:
             print()
-            return None
+            return
+
+
+def pause() -> None:
+    active_session: dict[str, object] | None = load_active_session()
+    if active_session is None:
+        print('No session is active.')
+        return
+    start_at: object = active_session["start_at"]
+    if not isinstance(start_at, str):
+        return
+    elapsed_value: object = active_session["elapsed"]
+    if not isinstance(elapsed_value, int):
+        return
+    is_paused: object = active_session["is_paused"]
+    active_since: object = active_session["active_since"]
+    now_dt: datetime.datetime = datetime.datetime.now().replace(microsecond=0)
+    if is_paused is False:
+        if not isinstance(active_since, str):
+            return
+        active_dt: datetime.datetime = datetime.datetime.fromisoformat(
+            active_since
+        )
+        elapsed_value += (
+            max(0, int((now_dt - active_dt).total_seconds()))
+        )
+        is_paused = True
+        active_since = None
+        save_active_session(start_at, elapsed_value, is_paused, active_since)
+        print('Pause.')
+        return
+    if is_paused is True:
+        active_since = now_dt.isoformat()
+        is_paused = False
+        save_active_session(start_at, elapsed_value, is_paused, active_since)
+        print('Resume.')
+        return
+    return
 
 
 def stop() -> None:
-    start: str | None = load_active_session()
-    if start is None or start == '':
+    active_session: dict[str, object] | None = load_active_session()
+    if active_session is None:
         print('No session is active.')
+        return
+    start: object = active_session["start_at"]
+    if not isinstance(start, str):
         return
     start_at: datetime.datetime = (
         datetime.datetime.fromisoformat(start)
@@ -83,9 +180,27 @@ def stop() -> None:
     end_at: datetime.datetime = (
         datetime.datetime.now().replace(microsecond=0)
     )
-    duration: datetime.timedelta = end_at - start_at
+    active_since: object = active_session["active_since"]
+    elapsed: object = active_session["elapsed"]
+    is_paused: object = active_session["is_paused"]
+    if not isinstance(elapsed, int):
+        return
+    if is_paused is True:
+        duration: int = elapsed
+    elif is_paused is False:
+        if not isinstance(active_since, str):
+            return
+        active_dt: datetime.datetime = (
+                datetime.datetime.fromisoformat(active_since)
+            )
+        duration = max(
+            0,
+            elapsed + int((end_at - active_dt).total_seconds()),
+        )
+    else:
+        return
     distractions: int | str | None = ask_optional_int(
-        'Number of distractions (1-10, Enter to skip): ', 0, 10
+        'Number of distractions (0-None, Enter to skip): ', 0, None
     )
     distractions_val: str = (
         "" if distractions is None else str(distractions)
@@ -171,6 +286,7 @@ def ask_optional_float(
 
 
 def log_sleep() -> None:
+    print('Доброе утро, Король!!')
     start_at: str | None = ask_datetime('Start at (YYYY-MM-DDTHH:MM): ')
     if start_at is None:
         return
@@ -220,7 +336,7 @@ def log_evening() -> None:
 
 if __name__ == "__main__":
     if len(sys.argv) < 2:
-        print('Usage: python main.py <start|stop|sleep|evening>')
+        print('Usage: python main.py <start|stop|pause|sleep|evening>')
     elif sys.argv[1] == "sleep":
         log_sleep()
     elif sys.argv[1] == "evening":
@@ -229,5 +345,7 @@ if __name__ == "__main__":
         start()
     elif sys.argv[1] == "stop":
         stop()
+    elif sys.argv[1] == "pause":
+        pause()
     else:
         print(f"Unknown command: {sys.argv[1]}")
