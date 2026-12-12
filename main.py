@@ -8,6 +8,7 @@ from storage import append_csv_row
 
 SESSIONS_FILE: str = "data/sessions.csv"
 ACTIVE_SESSION_FILE: str = "data/.active_session.json"
+ACTIVE_SLEEP_FILE: str = "data/.active_sleep_session.json"
 SESSION_HEADERS: list[str] = (
     ["start_at", "end_at", "duration", "distractions"]
 )
@@ -19,6 +20,45 @@ SLEEP_HEADERS: list[str] = (
 EVENING_HEADERS: list[str] = (
     ["date", "focus_hours", "evening_state"]
 )
+
+
+def save_active_sleep(start_at: str) -> None:
+    data: str = os.path.dirname(ACTIVE_SLEEP_FILE)
+    if data:
+        os.makedirs(data, exist_ok=True)
+    payload: dict[str, str] = {
+        "start_at": start_at
+    }
+    with open(ACTIVE_SLEEP_FILE, "w", newline="", encoding="utf-8") as file:
+        json.dump(payload, file, indent=2)
+
+
+def load_active_sleep() -> str | None:
+    if not os.path.exists(ACTIVE_SLEEP_FILE):
+        return None
+    try:
+        with open(ACTIVE_SLEEP_FILE, "r", encoding="utf-8") as file:
+            loaded: object = json.load(file)
+            if isinstance(loaded, dict):
+                start_at: object = loaded.get("start_at")  # type: ignore
+                if start_at == '':
+                    return None
+                if not isinstance(start_at, str):
+                    return None
+                try:
+                    datetime.datetime.fromisoformat(start_at)
+                    return start_at
+                except ValueError:
+                    print('Invalid start_at.')
+                    return None
+    except (json.JSONDecodeError, OSError):
+        return None
+    return None
+
+
+def clear_active_sleep() -> None:
+    if os.path.exists(ACTIVE_SLEEP_FILE):
+        os.remove(ACTIVE_SLEEP_FILE)
 
 
 def load_active_session() -> dict[str, object] | None:
@@ -287,22 +327,30 @@ def ask_optional_float(
 
 def log_sleep() -> None:
     print('Доброе утро, Король!!')
-    start_at: str | None = ask_datetime('Start at (YYYY-MM-DDTHH:MM): ')
+    start_at = load_active_sleep()
+    if start_at is None:
+        start_at: str | None = ask_datetime(
+            'Start at (YYYY-MM-DDTHH:MM): ', allow_empty=False
+        )
     if start_at is None:
         return
+    print(start_at)
     end_at: str | None = ask_datetime(
-        'End at (YYYY-MM-DDTHH:MM, Enter to skip): ', allow_empty=True
+        'End at (YYYY-MM-DDTHH:MM, Enter for now): ', allow_empty=True
     )
     if end_at is None:
         return
-    if end_at != '':
-        start_dt: datetime.datetime = datetime.datetime.fromisoformat(start_at)
-        end_dt: datetime.datetime = datetime.datetime.fromisoformat(end_at)
-        if end_dt <= start_dt:
-            print('End time must be after start time!')
-            return
-        duration: float = (end_dt - start_dt).total_seconds() / 3600
-        print(f'Sleep duration: {duration:.2f} h')
+    if end_at == '':
+        end_at = datetime.datetime.now().isoformat(timespec="minutes")
+    start_dt: datetime.datetime = datetime.datetime.fromisoformat(start_at)
+    end_dt: datetime.datetime = datetime.datetime.fromisoformat(end_at)
+    if end_dt <= start_dt:
+        print('End time must be after start time!')
+        return
+    duration: int = int((end_dt - start_dt).total_seconds())
+    duration_hours: int = duration // 3600
+    duration_minutes: int = duration % 3600 // 60
+    print(f'Sleep duration: {duration_hours}h {duration_minutes}m ')
     wake_state: int | str | None = ask_optional_int(
         'Wake state (1-10, Enter to skip): ', 1, 10
     )
@@ -310,10 +358,14 @@ def log_sleep() -> None:
         return
     row: list[str | float | int] = [start_at, end_at, wake_state]
     append_csv_row(SLEEP_FILE, SLEEP_HEADERS, row)
+    clear_active_sleep()
     print(f'{start_at} - saved')
 
 
 def log_evening() -> None:
+    if load_active_sleep():
+        print('Bedtime already registered.')
+        return
     entry_date: str | None = ask_date()
     if entry_date is None:
         return
@@ -327,11 +379,24 @@ def log_evening() -> None:
     )
     if evening_state is None:
         return
+    bedtime: str | None = ask_datetime(
+        'Bedtime at (YYYY-MM-DDTHH:MM, Enter for now): ', allow_empty=True
+    )
+    if bedtime is None:
+        return
+    if bedtime == '':
+        bedtime = datetime.datetime.now().isoformat(timespec="minutes")
+    save_active_sleep(bedtime)
     row: list[str | float | int] = (
         [entry_date, focus_hours, evening_state]
     )
-    append_csv_row(EVENING_FILE, EVENING_HEADERS, row)
-    print(f'{entry_date} - saved')
+    try:
+        append_csv_row(EVENING_FILE, EVENING_HEADERS, row)
+    except OSError:
+        clear_active_sleep()
+        print('Failed to save evening data. Bedtime registration cancelled.')
+    else:
+        print(f'{entry_date} - saved')
 
 
 if __name__ == "__main__":
