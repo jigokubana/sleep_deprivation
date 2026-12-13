@@ -7,7 +7,7 @@ A Python CLI for tracking focus sessions and sleep.
 Install Git and Python 3.10 or later. The tracker uses the Python standard library.
 
 ```bash
-git clone https://github.com/jigokubana/sleep_deprivation.git
+git clone -b stable https://github.com/jigokubana/sleep_deprivation.git
 cd sleep_deprivation
 python main.py start
 ```
@@ -31,6 +31,18 @@ Run these commands from the repository folder.
 | `python main.py stop` | Ends and saves the current focus session. |
 | `python main.py evening` | Logs your evening entry and stores your bedtime for the next `sleep` command. |
 | `python main.py sleep` | Logs your wake-up time and displays how long you slept. |
+| `python main.py update` | Checks for updates on demand. |
+
+## Updates
+
+After `stop` or `sleep` saves a session, the tracker automatically checks GitHub for updates on the `stable` branch. It skips the check while a focus session is running or paused, or a sleep session is open.
+
+Git downloads available changes automatically. If the update can be applied, the tracker asks `Install update? [y/N]:`
+
+- Type `y` or `yes` and press Enter to install. The tracker applies the update automatically. Your next command uses the new version.
+- Press Enter or type `n` to keep your current version. You can wait for the next automatic check or run `python main.py update` later.
+
+If GitHub is unreachable, your session is already saved locally. You can keep logging offline.
 
 ## Log an evening and a night's sleep
 
