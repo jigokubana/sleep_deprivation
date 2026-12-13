@@ -202,6 +202,7 @@ def pause() -> None:
         is_paused = False
         save_active_session(start_at, elapsed_value, is_paused, active_since)
         print('Resume.')
+        start()
         return
     return
 
