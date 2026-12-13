@@ -4,6 +4,7 @@ import json
 import os
 import time
 from storage import append_csv_row
+from updater import update
 
 
 SESSIONS_FILE: str = "data/sessions.csv"
@@ -20,6 +21,16 @@ SLEEP_HEADERS: list[str] = (
 EVENING_HEADERS: list[str] = (
     ["date", "focus_hours", "evening_state"]
 )
+
+
+def check_for_updates() -> None:
+    if (
+        os.path.exists(ACTIVE_SESSION_FILE)
+        or os.path.exists(ACTIVE_SLEEP_FILE)
+    ):
+        print('Update is postponed.')
+        return
+    update()
 
 
 def save_active_sleep(start_at: str) -> None:
@@ -255,6 +266,7 @@ def stop() -> None:
     append_csv_row(SESSIONS_FILE, SESSION_HEADERS, row)
     print(f'{start_at} - saved')
     clear_active_session()
+    check_for_updates()
 
 
 def ask_date() -> str | None:
@@ -361,6 +373,7 @@ def log_sleep() -> None:
     append_csv_row(SLEEP_FILE, SLEEP_HEADERS, row)
     clear_active_sleep()
     print(f'{start_at} - saved')
+    check_for_updates()
 
 
 def log_evening() -> None:
@@ -402,7 +415,7 @@ def log_evening() -> None:
 
 if __name__ == "__main__":
     if len(sys.argv) < 2:
-        print('Usage: python main.py <start|stop|pause|sleep|evening>')
+        print('Usage: python main.py <start|stop|pause|sleep|evening|update>')
     elif sys.argv[1] == "sleep":
         log_sleep()
     elif sys.argv[1] == "evening":
@@ -413,5 +426,7 @@ if __name__ == "__main__":
         stop()
     elif sys.argv[1] == "pause":
         pause()
+    elif sys.argv[1] == "update":
+        check_for_updates()
     else:
         print(f"Unknown command: {sys.argv[1]}")
