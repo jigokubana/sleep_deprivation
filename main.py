@@ -5,6 +5,7 @@ import os
 import time
 from storage import append_csv_row
 from updater import update
+from history import history
 
 
 SESSIONS_FILE: str = "data/sessions.csv"
@@ -415,7 +416,10 @@ def log_evening() -> None:
 
 if __name__ == "__main__":
     if len(sys.argv) < 2:
-        print('Usage: python main.py <start|stop|pause|sleep|evening|update>')
+        print(
+            'Usage: python main.py '
+            '<start|stop|pause|sleep|evening|history|update>'
+        )
     elif sys.argv[1] == "sleep":
         log_sleep()
     elif sys.argv[1] == "evening":
@@ -426,6 +430,8 @@ if __name__ == "__main__":
         stop()
     elif sys.argv[1] == "pause":
         pause()
+    elif sys.argv[1] == "history":
+        history()
     elif sys.argv[1] == "update":
         check_for_updates()
     else:
