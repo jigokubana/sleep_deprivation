@@ -4,13 +4,30 @@ import os
 import datetime
 
 
-def run_migrations() -> None:
-    if os.path.exists('data/sleep_sessions.csv'):
-        import_sleep_sessions('data/sleep_sessions.csv')
-    if os.path.exists('data/sessions.csv'):
-        import_focus_sessions('data/sessions.csv')
-    if os.path.exists('data/evening.csv'):
-        import_evening('data/evening.csv')
+def run_migrations() -> bool:
+    migrations = [
+        ('data/sleep_sessions.csv',
+         'import_sleep_csv', import_sleep_sessions),
+        ('data/sessions.csv',
+         'import_focus_csv', import_focus_sessions),
+        ('data/evening.csv',
+         'import_evening_csv', import_evening)
+    ]
+    connection = create_tables()
+    try:
+        for filename, name, importer in migrations:
+            if not os.path.exists(filename):
+                continue
+            if is_migration_applied(connection, name):
+                continue
+
+            importer(filename)
+
+            if not is_migration_applied(connection, name):
+                return False
+        return True
+    finally:
+        connection.close()
 
 
 def migration_registration(

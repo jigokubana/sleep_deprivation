@@ -3,25 +3,14 @@ import datetime
 import json
 import os
 import time
-from storage import append_csv_row
 from updater import update
 from history import history
+from init_db import create_tables, run_migrations
+import sqlite3
 
 
-SESSIONS_FILE: str = "data/sessions.csv"
 ACTIVE_SESSION_FILE: str = "data/.active_session.json"
 ACTIVE_SLEEP_FILE: str = "data/.active_sleep_session.json"
-SESSION_HEADERS: list[str] = (
-    ["start_at", "end_at", "duration", "distractions"]
-)
-SLEEP_FILE: str = "data/sleep_sessions.csv"
-EVENING_FILE: str = "data/evening.csv"
-SLEEP_HEADERS: list[str] = (
-    ["start_at", "end_at", "wake_state"]
-)
-EVENING_HEADERS: list[str] = (
-    ["date", "focus_hours", "evening_state"]
-)
 
 
 def check_for_updates() -> None:
@@ -86,6 +75,9 @@ def load_active_session() -> dict[str, object] | None:
                 active_since: object = loaded.get(   # type: ignore
                     "active_since"
                 )
+                distractions: object = loaded.get(  # type: ignore
+                    "distractions", 0
+                )
                 if start_at == '':
                     return None
                 if (
@@ -93,12 +85,14 @@ def load_active_session() -> dict[str, object] | None:
                     and isinstance(is_paused, bool)
                     and isinstance(elapsed, int)
                     and (isinstance(active_since, str) or active_since is None)
+                    and isinstance(distractions, int)
                 ):
                     return {
                         "start_at": start_at,
                         "is_paused": is_paused,
                         "elapsed": elapsed,
-                        "active_since": active_since
+                        "active_since": active_since,
+                        "distractions": distractions
                     }
         except (json.JSONDecodeError, OSError):
             return None
@@ -110,6 +104,7 @@ def save_active_session(
     elapsed: int,
     is_paused: bool,
     active_since: str | None = None,
+    distractions: int = 0
 ) -> None:
     folder: str = os.path.dirname(ACTIVE_SESSION_FILE)
     if folder:
@@ -118,7 +113,8 @@ def save_active_session(
         "start_at": start_at,
         "elapsed": elapsed,
         "is_paused": is_paused,
-        "active_since": active_since
+        "active_since": active_since,
+        "distractions": distractions
     }
     with open(
         ACTIVE_SESSION_FILE, "w", encoding="utf-8"
@@ -192,6 +188,9 @@ def pause() -> None:
     elapsed_value: object = active_session["elapsed"]
     if not isinstance(elapsed_value, int):
         return
+    distractions: object = active_session["distractions"]
+    if not isinstance(distractions, int):
+        return
     is_paused: object = active_session["is_paused"]
     active_since: object = active_session["active_since"]
     now_dt: datetime.datetime = datetime.datetime.now().replace(microsecond=0)
@@ -206,13 +205,22 @@ def pause() -> None:
         )
         is_paused = True
         active_since = None
-        save_active_session(start_at, elapsed_value, is_paused, active_since)
+        distractions += 1
+        save_active_session(
+            start_at,
+            elapsed_value,
+            is_paused,
+            active_since,
+            distractions
+            )
         print('Pause.')
         return
     if is_paused is True:
         active_since = now_dt.isoformat()
         is_paused = False
-        save_active_session(start_at, elapsed_value, is_paused, active_since)
+        save_active_session(
+            start_at, elapsed_value, is_paused, active_since, distractions
+        )
         print('Resume.')
         start()
         return
@@ -236,6 +244,7 @@ def stop() -> None:
     active_since: object = active_session["active_since"]
     elapsed: object = active_session["elapsed"]
     is_paused: object = active_session["is_paused"]
+    distractions: object = active_session["distractions"]
     if not isinstance(elapsed, int):
         return
     if is_paused is True:
@@ -252,19 +261,37 @@ def stop() -> None:
         )
     else:
         return
-    distractions: int | str | None = ask_optional_int(
-        'Number of distractions (0-None, Enter to skip): ', 0, None
-    )
-    distractions_val: str = (
-        "" if distractions is None else str(distractions)
-    )
-    row: list[str] = [
-        start_at.isoformat(),
-        end_at.isoformat(),
-        str(duration),
-        distractions_val,
-    ]
-    append_csv_row(SESSIONS_FILE, SESSION_HEADERS, row)
+    try:
+        connection = create_tables()
+    except sqlite3.Error as error:
+        print(error)
+        return
+    try:
+        connection.execute("""
+            INSERT INTO focus_sessions (
+            start_at,
+            end_at,
+            duration,
+            distractions
+            )
+            VALUES (?, ?, ?, ?)
+        """, (
+            start_at.isoformat(),
+            end_at.isoformat(),
+            duration,
+            distractions
+            ))
+        connection.commit()
+    except (ValueError, sqlite3.Error) as error:
+        connection.rollback()
+        print(error)
+        return
+    finally:
+        connection.close()
+    hours: int = duration // 3600
+    minutes: int = (duration % 3600) // 60
+    seconds: int = duration % 60
+    print(f'Focus time: {hours:02d}:{minutes:02d}:{seconds:02d}')
     print(f'{start_at} - saved')
     clear_active_session()
     check_for_updates()
@@ -343,78 +370,132 @@ def log_sleep() -> None:
     print('Доброе утро, Король!!')
     start_at = load_active_sleep()
     if start_at is None:
+        print('No active sleep session')
         start_at: str | None = ask_datetime(
             'Start at (YYYY-MM-DDTHH:MM): ', allow_empty=False
         )
-    if start_at is None:
-        return
-    print(start_at)
-    end_at: str | None = ask_datetime(
-        'End at (YYYY-MM-DDTHH:MM, Enter for now): ', allow_empty=True
-    )
-    if end_at is None:
-        return
-    if end_at == '':
-        end_at = datetime.datetime.now().isoformat(timespec="minutes")
+        if start_at is None:
+            return
+    end_at = datetime.datetime.now()
     start_dt: datetime.datetime = datetime.datetime.fromisoformat(start_at)
-    end_dt: datetime.datetime = datetime.datetime.fromisoformat(end_at)
-    if end_dt <= start_dt:
+    if end_at <= start_dt:
         print('End time must be after start time!')
         return
-    duration: int = int((end_dt - start_dt).total_seconds())
+    duration: int = int((end_at - start_dt).total_seconds())
     duration_hours: int = duration // 3600
     duration_minutes: int = duration % 3600 // 60
     print(f'Sleep duration: {duration_hours}h {duration_minutes}m ')
-    wake_state: int | str | None = ask_optional_int(
-        'Wake state (1-10, Enter to skip): ', 1, 10
-    )
-    if wake_state is None:
+    wake_state = None
+    try:
+        connection = create_tables()
+    except sqlite3.Error as error:
+        print(error)
         return
-    row: list[str | float | int] = [start_at, end_at, wake_state]
-    append_csv_row(SLEEP_FILE, SLEEP_HEADERS, row)
+    try:
+        connection.execute("""
+            INSERT INTO sleep_sessions (start_at, end_at, wake_state)
+            VALUES (?, ?, ?)
+        """, (start_at, end_at.isoformat(), wake_state))
+        connection.commit()
+    except (ValueError, sqlite3.Error) as error:
+        connection.rollback()
+        print(error)
+        return
+    finally:
+        connection.close()
     clear_active_sleep()
     print(f'{start_at} - saved')
     check_for_updates()
 
 
+def calculate_focus_hours(bedtime: str) -> float | None:
+    try:
+        connection = create_tables()
+    except sqlite3.Error as error:
+        print(error)
+        return
+    try:
+        cursor = connection.execute("""
+            SELECT MAX(end_at) FROM sleep_sessions
+            WHERE julianday(end_at) <= julianday(?)
+        """, (bedtime,))
+        last_wake: str | None = cursor.fetchone()[0]
+        if not last_wake:
+            print('No registered wake up time')
+            return
+        cursor = connection.execute("""
+            SELECT SUM(duration) FROM focus_sessions
+            WHERE julianday(start_at) >= julianday(?)
+              AND julianday(end_at) <= julianday(?)
+        """, (last_wake, bedtime))
+        result_raw: int | None = cursor.fetchone()[0]
+        if result_raw is None:
+            print('No focus time after wake up')
+            return 0.0
+        result_parsed: float = result_raw / 3600
+        return result_parsed
+    except (ValueError, sqlite3.Error) as error:
+        print(error)
+    finally:
+        connection.close()
+
+
 def log_evening() -> None:
+    if load_active_session() is not None:
+        print('Stop your focus session first.')
+        return
     if load_active_sleep():
         print('Bedtime already registered.')
         return
-    entry_date: str | None = ask_date()
-    if entry_date is None:
-        return
-    focus_hours: float | str | None = ask_optional_float(
-        'Focus time (In hours, Enter to skip): ', 0.0
-    )
+    date = datetime.date.today().isoformat()
+    bedtime = datetime.datetime.now().isoformat()
+    focus_hours: float | None = calculate_focus_hours(bedtime)
     if focus_hours is None:
+        prompt = 'Total focus hours (Enter to skip): '
+    else:
+        prompt = 'Additional focus hours (Enter to skip): '
+    additional_focus_hours = ask_optional_float(prompt, 0.0)
+    if additional_focus_hours is None:
         return
+    if isinstance(additional_focus_hours, float):
+        focus_hours = (focus_hours or 0.0) + additional_focus_hours
+    if focus_hours is not None:
+        total_minutes = int(focus_hours * 60)
+        hours = total_minutes // 60
+        minutes = total_minutes % 60
+        print(f'Focus duration: {hours:02d}:{minutes:02d}')
     evening_state: int | str | None = ask_optional_int(
-        'Evening state (1-10, Enter to skip): ', 1, 10
+        'Evening state (1-5): ', 1, 5
     )
     if evening_state is None:
         return
-    bedtime: str | None = ask_datetime(
-        'Bedtime at (YYYY-MM-DDTHH:MM, Enter for now): ', allow_empty=True
-    )
-    if bedtime is None:
-        return
-    if bedtime == '':
-        bedtime = datetime.datetime.now().isoformat(timespec="minutes")
-    save_active_sleep(bedtime)
-    row: list[str | float | int] = (
-        [entry_date, focus_hours, evening_state]
-    )
+    if evening_state == '':
+        evening_state = None
     try:
-        append_csv_row(EVENING_FILE, EVENING_HEADERS, row)
-    except OSError:
-        clear_active_sleep()
-        print('Failed to save evening data. Bedtime registration cancelled.')
-    else:
-        print(f'{entry_date} - saved')
+        connection = create_tables()
+    except sqlite3.Error as error:
+        print(error)
+        return
+    try:
+        connection.execute("""
+            INSERT INTO evening (date, focus_hours, evening_state)
+            VALUES (?, ?, ?)
+        """, (date, focus_hours, evening_state))
+        connection.commit()
+    except (ValueError, sqlite3.Error) as error:
+        connection.rollback()
+        print(error)
+        return
+    finally:
+        connection.close()
+    save_active_sleep(bedtime)
+    print(f'{date} - saved')
 
 
 if __name__ == "__main__":
+    if not run_migrations():
+        print('Migration failed.')
+        sys.exit(1)
     if len(sys.argv) < 2:
         print(
             'Usage: python main.py '
