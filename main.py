@@ -376,12 +376,13 @@ def log_sleep() -> None:
         )
         if start_at is None:
             return
-    end_at = datetime.datetime.now()
+    end_at = datetime.datetime.now().isoformat(timespec="seconds")
+    end_dt: datetime.datetime = datetime.datetime.fromisoformat(end_at)
     start_dt: datetime.datetime = datetime.datetime.fromisoformat(start_at)
-    if end_at <= start_dt:
+    if end_dt <= start_dt:
         print('End time must be after start time!')
         return
-    duration: int = int((end_at - start_dt).total_seconds())
+    duration: int = int((end_dt - start_dt).total_seconds())
     duration_hours: int = duration // 3600
     duration_minutes: int = duration % 3600 // 60
     print(f'Sleep duration: {duration_hours}h {duration_minutes}m ')
@@ -395,7 +396,7 @@ def log_sleep() -> None:
         connection.execute("""
             INSERT INTO sleep_sessions (start_at, end_at, wake_state)
             VALUES (?, ?, ?)
-        """, (start_at, end_at.isoformat(), wake_state))
+        """, (start_dt.isoformat(timespec="seconds"), end_at, wake_state))
         connection.commit()
     except (ValueError, sqlite3.Error) as error:
         connection.rollback()
@@ -448,7 +449,7 @@ def log_evening() -> None:
         print('Bedtime already registered.')
         return
     date = datetime.date.today().isoformat()
-    bedtime = datetime.datetime.now().isoformat()
+    bedtime = datetime.datetime.now().isoformat(timespec="seconds")
     focus_hours: float | None = calculate_focus_hours(bedtime)
     if focus_hours is None:
         prompt = 'Total focus hours (Enter to skip): '

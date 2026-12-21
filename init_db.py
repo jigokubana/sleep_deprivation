@@ -35,7 +35,7 @@ def migration_registration(
     name: str
 ) -> None:
     now = datetime.datetime.now().isoformat(
-        timespec='minutes'
+        timespec='seconds'
         )
     connection.execute("""
         INSERT INTO migrations(name, applied_at)
