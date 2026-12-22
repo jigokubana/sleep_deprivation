@@ -386,7 +386,21 @@ def log_sleep() -> None:
     duration_hours: int = duration // 3600
     duration_minutes: int = duration % 3600 // 60
     print(f'Sleep duration: {duration_hours}h {duration_minutes}m ')
-    wake_state = None
+    print(
+        '\nHow easy was it to wake up?\n'
+        '1 - Extremely difficult to wake up\n'
+        '2 - Very sleepy after waking up\n'
+        '3 - Woke up with a little effort\n'
+        '4 - Woke up easily and feel alert\n'
+        '5 - Fully alert immediately after waking up'
+    )
+    wake_state: int | str | None = ask_optional_int(
+        'Wake state (1-5, Enter to skip): ', 1, 5
+    )
+    if wake_state is None:
+        return
+    if wake_state == '':
+        wake_state = None
     try:
         connection = create_tables()
     except sqlite3.Error as error:
@@ -465,8 +479,16 @@ def log_evening() -> None:
         hours = total_minutes // 60
         minutes = total_minutes % 60
         print(f'Focus duration: {hours:02d}:{minutes:02d}')
+    print(
+        '\nHow well could I work for another hour?\n'
+        '1 - Continuing is almost impossible\n'
+        '2 - Could work for another 10-15 minutes\n'
+        '3 - Could work for about another 30 minutes\n'
+        '4 - Could work for another hour with effort\n'
+        '5 - Could work productively for another hour or longer'
+    )
     evening_state: int | str | None = ask_optional_int(
-        'Evening state (1-5): ', 1, 5
+        'Evening state (1-5, Enter to skip): ', 1, 5
     )
     if evening_state is None:
         return
