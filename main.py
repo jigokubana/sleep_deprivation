@@ -62,6 +62,44 @@ def clear_active_sleep() -> None:
         os.remove(ACTIVE_SLEEP_FILE)
 
 
+def undo() -> str | None:
+    if os.path.exists(ACTIVE_SLEEP_FILE):
+        try:
+            connection = create_tables()
+        except sqlite3.Error as error:
+            print(error)
+            return
+        try:
+            bedtime: str | None = load_active_sleep()
+            if not bedtime:
+                return
+            cursor = connection.execute("""
+                SELECT date FROM evening
+                ORDER BY id DESC
+                LIMIT 1
+            """)
+            cursor = cursor.fetchone()
+            if cursor is not None and cursor[0] == bedtime[:10]:
+                connection.execute("""
+                    DELETE FROM evening
+                    WHERE id = (SELECT MAX(id) FROM evening)
+                """)
+                connection.commit()
+                clear_active_sleep()
+            else:
+                print('No matching evening entry.')
+        except sqlite3.Error as error:
+            connection.rollback()
+            print(error)
+            return
+        finally:
+            print('Last bedtime cleared.')
+            connection.close()
+    else:
+        print('No bedtime registered.')
+        return
+
+
 def load_active_session() -> dict[str, object] | None:
     if not os.path.exists(ACTIVE_SESSION_FILE):
         return None
@@ -522,7 +560,7 @@ if __name__ == "__main__":
     if len(sys.argv) < 2:
         print(
             'Usage: python main.py '
-            '<start|stop|pause|sleep|evening|history|update>'
+            '<start|stop|pause|sleep|evening|history|update|undo>'
         )
     elif sys.argv[1] == "sleep":
         log_sleep()
@@ -538,5 +576,7 @@ if __name__ == "__main__":
         history()
     elif sys.argv[1] == "update":
         check_for_updates()
+    elif sys.argv[1] == "undo":
+        undo()
     else:
         print(f"Unknown command: {sys.argv[1]}")
