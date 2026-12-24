@@ -86,6 +86,7 @@ def undo() -> str | None:
                 """)
                 connection.commit()
                 clear_active_sleep()
+                print('Last bedtime cleared.')
             else:
                 print('No matching evening entry.')
         except sqlite3.Error as error:
@@ -93,7 +94,6 @@ def undo() -> str | None:
             print(error)
             return
         finally:
-            print('Last bedtime cleared.')
             connection.close()
     else:
         print('No bedtime registered.')
